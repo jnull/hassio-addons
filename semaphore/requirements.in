@@ -1,0 +1,6 @@
+# Keep ansible-core at the version the playbook repository pins.
+ansible-core==2.22.1
+# Needed by the password_hash filter.
+libpass==1.10.0
+# Needed on the controller by many modules that call web APIs.
+requests==2.34.2

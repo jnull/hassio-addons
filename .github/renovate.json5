@@ -1,0 +1,52 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests",
+    ":automergeDisabled",
+  ],
+  // Telegraf is no longer built.
+  ignorePaths: ["telegraf/**"],
+  // Every update of an app raises its version. Two pull requests would pick the
+  // same one, so refresh the others after each merge.
+  rebaseWhen: "behind-base-branch",
+  // requirements.txt is made from requirements.in, don't update them separately.
+  "pip-compile": {
+    managerFilePatterns: ["/^semaphore/requirements\\.txt$/"],
+  },
+  pip_requirements: { enabled: false },
+  // Updates the indirect Python dependencies.
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: ["before 6am on the first day of the month"],
+  },
+  customManagers: [
+    {
+      customType: "regex",
+      description: "Images used by the tests",
+      managerFilePatterns: ["/^tests/.+\\.py$/"],
+      matchStrings: ['"(?<depName>docker\\.io/[^:"]+):(?<currentValue>[^@"]+)@(?<currentDigest>sha256:[a-f0-9]+)"'],
+      datasourceTemplate: "docker",
+    },
+  ],
+  packageRules: [
+    {
+      description: "Publish a new version of the app for every update",
+      matchFileNames: ["semaphore/**"],
+      bumpVersions: [
+        {
+          filePatterns: ["semaphore/config.yaml"],
+          matchStrings: ['version: "(?<version>[^"]+)"'],
+          bumpType: "patch",
+        },
+      ],
+    },
+    {
+      matchPackageNames: ["ansible-core"],
+      prBodyNotes: [
+        "The playbook repository pins `ansible-core` too. Merge this first, update the app, and then update the playbook repository to the same version.",
+      ],
+    },
+  ],
+}

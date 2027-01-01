@@ -1,0 +1,254 @@
+#!/usr/bin/python3 -IB
+"""Start Semaphore UI as a Home Assistant app.
+
+Runs as root, only to prepare files that the server must not be able to change.
+Then it drops to an unprivileged user for good and becomes the server.
+"""
+
+import base64
+import ctypes
+import json
+import os
+import secrets
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+UID = GID = 1001
+
+OPTIONS = Path("/data/options.json")
+KEYS = Path("/data/keys.json")
+DB_DIR = Path("/data/semaphore")
+DATABASE = DB_DIR / "database.sqlite"
+TMP_DIR = Path("/tmp/semaphore")
+RUN_DIR = Path("/run/semaphore")
+CONFIG = RUN_DIR / "config.json"
+KNOWN_HOSTS = Path("/etc/ssh/ssh_known_hosts")
+SUPERVISOR_DIR = Path("/run/supervisor")
+
+KEY_NAMES = ("access_key_encryption", "cookie_encryption", "cookie_hash")
+
+# The server gets this environment and nothing else. That keeps out the
+# Supervisor token, and any SEMAPHORE_* variable that would override CONFIG.
+ENV = {
+    "HOME": "/home/semaphore",
+    "LANG": "C.UTF-8",
+    "PATH": "/opt/ansible/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    "TZ": os.environ.get("TZ") or "UTC",
+    "USER": "semaphore",
+}
+
+
+def log(message):
+    print(f"[semaphore-start] {message}", flush=True)
+
+
+def die(message):
+    log(f"ERROR: {message}")
+    sys.exit(1)
+
+
+def write_file(path, content, mode, gid=0):
+    """Replace a file atomically, owned by root."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w") as file:
+        os.fchmod(fd, mode)
+        os.fchown(fd, 0, gid)
+        file.write(content)
+        file.flush()
+        os.fsync(fd)
+    os.replace(tmp, path)
+
+
+def make_dir(path, mode, uid=0, gid=0):
+    path.mkdir(exist_ok=True)
+    os.chown(path, uid, gid)
+    path.chmod(mode)
+
+
+def semaphore(*args):
+    """Run a Semaphore command as the unprivileged user."""
+    return subprocess.run(
+        ["/usr/local/bin/semaphore", *args, "--config", str(CONFIG)],
+        env=ENV, cwd=ENV["HOME"], user=UID, group=GID, extra_groups=[],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def known_hosts(entries):
+    """Return the content for ssh_known_hosts, after checking every line."""
+    lines = [
+        line.strip()
+        for entry in entries
+        for line in entry.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    for number, line in enumerate(lines, 1):
+        # ssh silently skips lines it can't parse, which then looks like an
+        # unknown host. Report them here instead.
+        with tempfile.NamedTemporaryFile("w", suffix=".known_hosts") as file:
+            file.write(line + "\n")
+            file.flush()
+            check = subprocess.run(
+                ["/usr/bin/ssh-keygen", "-l", "-f", file.name],
+                env=ENV, capture_output=True, check=False,
+            )
+        if check.returncode != 0 or len(line.split()) < 3:
+            die(f"ssh_known_hosts: entry {number} is not a valid known_hosts line "
+                "(expected: host key-type public-key)")
+    if lines:
+        log(f"Trusting {len(lines)} SSH host key(s)")
+    else:
+        log("WARNING: ssh_known_hosts is empty, so every SSH connection will be refused")
+    return "".join(f"{line}\n" for line in lines)
+
+
+def public_url(url):
+    """Check the public URL. Semaphore only works at the root of a host name."""
+    try:
+        parts = urlsplit(url)
+        valid = (
+            parts.scheme in ("http", "https")
+            and parts.hostname
+            and parts.path in ("", "/")
+            and not (parts.query or parts.fragment or parts.username)
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        die("public_url must look like https://semaphore.example.com, without a path")
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def load_keys():
+    """Load the encryption keys, or create them for a new installation."""
+    if KEYS.exists():
+        try:
+            keys = json.loads(KEYS.read_text())
+            if all(len(base64.b64decode(keys[name], validate=True)) == 32 for name in KEY_NAMES):
+                return {name: keys[name] for name in KEY_NAMES}
+        except (ValueError, KeyError, TypeError):
+            pass
+        die(f"{KEYS} is damaged. Restore it from a backup")
+    if DATABASE.exists():
+        # New keys would make every stored credential unreadable.
+        die(f"{DATABASE} exists but {KEYS} is missing. Restore both from the same backup")
+    log("New installation, creating encryption keys")
+    keys = {name: base64.b64encode(secrets.token_bytes(32)).decode() for name in KEY_NAMES}
+    write_file(KEYS, json.dumps(keys, indent=2) + "\n", 0o600)
+    return keys
+
+
+def build_config(options, keys):
+    config = {
+        **keys,
+        "dialect": "sqlite",
+        "sqlite": {"host": str(DATABASE)},
+        "port": ":3000",
+        "tmp_path": str(TMP_DIR),
+        "schedule": {"timezone": ENV["TZ"]},
+        # Semaphore's other git client never checks host keys.
+        "git_client": "cmd_git",
+        "ssh": {
+            "strict_host_key_checking": "yes",
+            "known_hosts_file": str(KNOWN_HOSTS),
+        },
+        # Semaphore sets ANSIBLE_HOST_KEY_CHECKING=False for every Ansible run.
+        # Only env_vars overrides that; the environment of the server does not.
+        "env_vars": {
+            "ANSIBLE_HOST_KEY_CHECKING": "True",
+            "ANSIBLE_SSH_COMMON_ARGS": "-o StrictHostKeyChecking=yes",
+        },
+    }
+    if url := options.get("public_url"):
+        config["web_host"] = public_url(url)
+    return config
+
+
+def ensure_admin(options):
+    """Create the first user, if there are no users yet."""
+    # This also creates or migrates the database.
+    users = semaphore("user", "list")
+    if users.returncode != 0:
+        die(f"Could not open the database:\n{users.stdout}{users.stderr}")
+    # The command mixes log lines into its output, so check the database itself.
+    query = (
+        "import sqlite3, sys;"
+        "print(sqlite3.connect(sys.argv[1]).execute('select count(*) from user').fetchone()[0])"
+    )
+    count = subprocess.run(
+        [sys.executable, "-IBc", query, str(DATABASE)],
+        env=ENV, user=UID, group=GID, extra_groups=[],
+        capture_output=True, text=True, check=True,
+    )
+    if int(count.stdout) > 0:
+        if options.get("admin_password"):
+            log("admin_password is only used for the first start. You can remove it now")
+        return
+    if not options.get("admin_password"):
+        die("Set admin_password for the first start. You can remove it afterwards")
+    login = options["admin_username"]
+    added = semaphore(
+        "user", "add", "--admin",
+        "--login", login,
+        "--name", login,
+        "--email", options["admin_email"],
+        "--password", options["admin_password"],
+    )
+    if added.returncode != 0:
+        die(f"Could not create the admin user:\n{added.stdout}{added.stderr}")
+    log(f"Created admin user {login}")
+
+
+def block_supervisor():
+    """Keep the server and its tasks away from the Supervisor API socket.
+
+    The Supervisor mounts the socket below this folder in every app. AppArmor
+    can't block it, because it checks the path where the socket was created.
+    """
+    if SUPERVISOR_DIR.exists():
+        try:
+            SUPERVISOR_DIR.chmod(0o700)
+        except OSError as err:
+            log(f"WARNING: could not close {SUPERVISOR_DIR}: {err}")
+
+
+def drop_privileges():
+    """Become the unprivileged user, without a way back."""
+    os.setgroups([])
+    os.setresgid(GID, GID, GID)
+    os.setresuid(UID, UID, UID)
+    # Semaphore has a setting for this, but it only covers one of its threads.
+    pr_set_no_new_privs = 38
+    if ctypes.CDLL(None, use_errno=True).prctl(pr_set_no_new_privs, 1, 0, 0, 0) != 0:
+        die(f"Could not set no_new_privs: {os.strerror(ctypes.get_errno())}")
+
+
+def main():
+    os.umask(0o077)
+    block_supervisor()
+    options = json.loads(OPTIONS.read_text())
+
+    write_file(KNOWN_HOSTS, known_hosts(options.get("ssh_known_hosts", [])), 0o644)
+
+    make_dir(RUN_DIR, 0o750, gid=GID)
+    make_dir(DB_DIR, 0o700, UID, GID)
+    make_dir(TMP_DIR, 0o700, UID, GID)
+    write_file(CONFIG, json.dumps(build_config(options, load_keys())), 0o640, gid=GID)
+
+    ensure_admin(options)
+
+    log("Starting Semaphore")
+    os.chdir(ENV["HOME"])
+    drop_privileges()
+    os.execve(
+        "/usr/local/bin/semaphore",
+        ["semaphore", "server", "--config", str(CONFIG)],
+        ENV,
+    )
+
+
+if __name__ == "__main__":
+    main()

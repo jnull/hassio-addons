@@ -1,0 +1,30 @@
+name: Semaphore UI
+version: "0.1.0"
+slug: semaphore
+description: Run Ansible playbooks from a web interface
+url: https://github.com/jnull/hassio-addons/tree/main/semaphore
+image: ghcr.io/jnull/semaphore
+stage: experimental
+arch:
+  - aarch64
+  - amd64
+# The image has its own init (tini).
+init: false
+# Don't hand out a token for the Supervisor API. semaphore-start blocks its socket.
+supervisor_api_tcp: false
+# Off by default. The reverse proxy reaches the app over the internal network.
+ports:
+  3000/tcp: null
+# Stop the app during a backup, so the copy of the database is consistent.
+backup: cold
+options:
+  admin_username: admin
+  admin_email: admin@example.com
+  ssh_known_hosts: []
+schema:
+  admin_username: match(^[A-Za-z0-9._-]+$)
+  admin_email: email
+  admin_password: password?
+  public_url: url?
+  ssh_known_hosts:
+    - str

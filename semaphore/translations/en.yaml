@@ -1,0 +1,22 @@
+configuration:
+  admin_username:
+    name: Admin username
+    description: Login name of the first user. Only used for the first start.
+  admin_email:
+    name: Admin email address
+    description: Email address of the first user. Only used for the first start.
+  admin_password:
+    name: Admin password
+    description: Required for the first start. Remove it afterwards.
+  public_url:
+    name: Public URL
+    description: >-
+      The address you open in the browser, like https://semaphore.example.com.
+      Semaphore needs a host name of its own, without a path.
+  ssh_known_hosts:
+    name: Trusted SSH host keys
+    description: >-
+      One known_hosts line per entry. Connections to any other host are refused,
+      for your servers and for git.
+network:
+  3000/tcp: Web interface. Not needed with a reverse proxy.
