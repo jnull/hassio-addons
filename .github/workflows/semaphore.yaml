@@ -1,0 +1,27 @@
+name: Semaphore
+
+on:
+  pull_request:
+    branches: [main]
+    paths: &paths
+      - semaphore/**
+      - tests/semaphore/**
+      - .github/workflows/semaphore.yaml
+      - .github/workflows/build-app.yaml
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions: {}
+
+jobs:
+  app:
+    name: App
+    permissions:
+      contents: read
+      id-token: write # Only used by the publish jobs, to sign images
+      packages: write # Only used by the publish jobs, to push images
+    uses: ./.github/workflows/build-app.yaml
+    with:
+      app: semaphore
+      publish: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}

@@ -1,0 +1,56 @@
+#include <tunables/global>
+
+# The Supervisor renames this profile to <repository id>_semaphore.
+profile semaphore flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Only semaphore-start and tini run as root and can use these.
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  capability kill,
+  capability setgid,
+  capability setuid,
+
+  network inet stream,
+  network inet dgram,
+  network inet6 stream,
+  network inet6 dgram,
+  network netlink raw,
+  network unix stream,
+  network unix dgram,
+
+  signal (send, receive) peer=*semaphore,
+  # Docker stops the app. Some systems give its runtime a profile of its own.
+  signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  ptrace (read, readby) peer=*semaphore,
+
+  # The image: read and run, never write.
+  / r,
+  /** r,
+  /{bin,sbin,lib,opt,usr}/** mrix,
+
+  # Repositories, collections, modules and providers that tasks download and run.
+  /tmp/{,**} mrwlkix,
+  /var/tmp/{,**} mrwlkix,
+  /home/semaphore/{,**} mrwlkix,
+
+  # State, and the files semaphore-start writes.
+  /data/{,**} rwlk,
+  /run/semaphore/{,**} rw,
+  /etc/ssh/ssh_known_hosts rw,
+  /etc/ssh/.ssh_known_hosts.* rw,
+
+  /dev/{full,null,ptmx,random,tty,urandom,zero} rw,
+  /dev/pts/{,*} rw,
+  /dev/shm/{,**} mrwlk,
+
+  # The Supervisor mounts its API socket into every app. This app must not use it.
+  deny /run/supervisor/{,**} mrwlkx,
+  deny /{,var/}run/docker.sock rwlkx,
+
+  deny @{PROC}/{kcore,kmem,mem,sysrq-trigger} rwlkx,
+  deny @{PROC}/sys/** wlkx,
+  deny /sys/** wlkx,
+}
