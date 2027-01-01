@@ -10,7 +10,7 @@ arch:
   - amd64
 # The image has its own init (tini).
 init: false
-# Don't hand out a token for the Supervisor API. apparmor.txt blocks its socket.
+# Don't hand out a token for the Supervisor API. semaphore-start blocks its socket.
 supervisor_api_tcp: false
 # Off by default. The reverse proxy reaches the app over the internal network.
 ports:

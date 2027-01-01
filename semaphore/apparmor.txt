@@ -39,16 +39,13 @@ profile semaphore flags=(attach_disconnected,mediate_deleted) {
   # State, and the files semaphore-start writes.
   /data/{,**} rwlk,
   /run/semaphore/{,**} rw,
+  /run/supervisor/ rw,
   /etc/ssh/ssh_known_hosts rw,
   /etc/ssh/.ssh_known_hosts.* rw,
 
   /dev/{full,null,ptmx,random,tty,urandom,zero} rw,
   /dev/pts/{,*} rw,
   /dev/shm/{,**} mrwlk,
-
-  # The Supervisor mounts its API socket into every app. This app must not use it.
-  deny /run/supervisor/{,**} mrwlkx,
-  deny /{,var/}run/docker.sock rwlkx,
 
   deny @{PROC}/{kcore,kmem,mem,sysrq-trigger} rwlkx,
   deny @{PROC}/sys/** wlkx,

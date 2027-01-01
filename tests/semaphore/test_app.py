@@ -340,13 +340,19 @@ class AppTest(unittest.TestCase):
             result = app.exec("sh", "-c", f"echo >> {path}", check=False)
             self.assertNotEqual(result.returncode, 0, path)
 
+        # The real socket is only for root. This one is open to everyone, to test
+        # that the app itself keeps its tasks away from it.
+        connect = ("import socket;"
+                   "socket.socket(socket.AF_UNIX).connect('/run/supervisor/api/supervisor.sock')")
+        result = app.exec("python3", "-c", connect, check=False)
+        self.assertIn("PermissionError", result.stderr)
+        app.exec("python3", "-c", connect, user="0")  # The socket itself works.
+
         if APPARMOR_PROFILE:
             label = app.exec("cat", f"/proc/{pid}/attr/current").stdout
             self.assertIn(f"{APPARMOR_PROFILE} (enforce)", label)
-            connect = ("import socket;"
-                       "socket.socket(socket.AF_UNIX).connect('/run/supervisor/api/supervisor.sock')")
-            result = app.exec("python3", "-c", connect, user="0", check=False)
-            self.assertIn("PermissionError", result.stderr)
+            result = app.exec("touch", "/usr/blocked-by-apparmor", user="0", check=False)
+            self.assertIn("Permission denied", result.stderr)
 
     def test_tools(self):
         app = self.app(self.volume(), admin_password=PASSWORD).wait_ready()

@@ -26,6 +26,7 @@ TMP_DIR = Path("/tmp/semaphore")
 RUN_DIR = Path("/run/semaphore")
 CONFIG = RUN_DIR / "config.json"
 KNOWN_HOSTS = Path("/etc/ssh/ssh_known_hosts")
+SUPERVISOR_DIR = Path("/run/supervisor")
 
 KEY_NAMES = ("access_key_encryption", "cookie_encryption", "cookie_hash")
 
@@ -201,6 +202,19 @@ def ensure_admin(options):
     log(f"Created admin user {login}")
 
 
+def block_supervisor():
+    """Keep the server and its tasks away from the Supervisor API socket.
+
+    The Supervisor mounts the socket below this folder in every app. AppArmor
+    can't block it, because it checks the path where the socket was created.
+    """
+    if SUPERVISOR_DIR.exists():
+        try:
+            SUPERVISOR_DIR.chmod(0o700)
+        except OSError as err:
+            log(f"WARNING: could not close {SUPERVISOR_DIR}: {err}")
+
+
 def drop_privileges():
     """Become the unprivileged user, without a way back."""
     os.setgroups([])
@@ -214,6 +228,7 @@ def drop_privileges():
 
 def main():
     os.umask(0o077)
+    block_supervisor()
     options = json.loads(OPTIONS.read_text())
 
     write_file(KNOWN_HOSTS, known_hosts(options.get("ssh_known_hosts", [])), 0o644)

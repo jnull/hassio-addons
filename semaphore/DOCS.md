@@ -151,8 +151,9 @@ The same goes for Terraform and OpenTofu state, so use a remote backend for that
 ## Security
 
 - The server and all tasks run as user 1001, without capabilities and without a way to get them back.
-- The app has no Supervisor API token, no mapped folders and no host network. The AppArmor profile
-  blocks the Supervisor socket, which Home Assistant mounts into every app.
+- The app has no Supervisor API token, no mapped folders and no host network. The server
+  and its tasks can't reach the Supervisor socket, which Home Assistant mounts into every app.
+- An AppArmor profile limits which files the app can write.
 - The start script runs as root, to write files the server must not change, such as the trusted host keys.
 
 **Tasks run as the same user as the server.** A playbook that runs on `localhost` can read the
