@@ -1,0 +1,43 @@
+# Describes updates from Renovate in the changelog that Home Assistant shows.
+name: Changelog
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - semaphore/config.yaml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: changelog
+
+jobs:
+  changelog:
+    name: Add missing versions
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # To push the changelog
+    steps:
+      # The newest main with its history, as it may have moved on since the push.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Update the changelog
+        run: python3 .github/scripts/update_changelog.py semaphore
+
+      # A push with the token of a workflow does not start other workflows.
+      - name: Push the changelog
+        run: |
+          if git diff --quiet; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "Update the changelog"
+          git pull --rebase
+          git push
