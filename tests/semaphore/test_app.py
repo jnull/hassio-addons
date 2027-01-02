@@ -25,7 +25,7 @@ from pathlib import Path
 DOCKER = os.environ.get("DOCKER", "docker")
 IMAGE = os.environ["IMAGE"]
 APPARMOR_PROFILE = os.environ.get("APPARMOR_PROFILE")
-NGINX = "docker.io/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
+NGINX = "docker.io/library/nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8"
 
 APP_DIR = Path(__file__).parents[2] / "semaphore"
 RUN_ID = secrets.token_hex(4)
