@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths: &paths
       - semaphore/**
+      # DOCS.md is not excluded, because the tests use its NGINX example.
+      - "!semaphore/README.md"
+      - "!semaphore/CHANGELOG.md"
       - tests/semaphore/**
       - .github/workflows/semaphore.yaml
       - .github/workflows/build-app.yaml
